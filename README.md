@@ -127,3 +127,4 @@ Its loop is also very similar to the normal loop with a few differences.
 * Sprite Multiplexer was added.
 * Each actor and the explosions now have more colors.
 * The sparkling stars in the background are added.
+* PAL fixed
