@@ -1,3 +1,4 @@
+; 64tass -o wizard_of_wor.prg wizard_of_wor.asm
 ;============================================================
 ;
 ; CHARACTER ENCODINGS
@@ -21,7 +22,6 @@
 	; $00-$09: digits, $0a - $23: letters, $24: (C), $25: space, $26: dot)
 	.cdef "09", $00
 	.cdef "az", $0a
-	.cdef "©©", $24
 	.edef "(c)", $24
 	.cdef "  ", $25
 	.cdef "..", $26
@@ -359,10 +359,11 @@ PTR_SUB .function ptr, val
 
 	; locations of zero page variables
 
-	* = $0002
+	.virtual $0002
 tmp_0002 	.byte ?
 
-	* = $0004
+	.endv
+	.virtual $0004
 tmp_0004_ptr		.addr ?
 tmp_0006_ptr		.addr ?
 tmp_0008		.byte ?
@@ -440,7 +441,21 @@ random_number		.byte ?
 word_len_cnt		.byte ?
 score_ptr		.addr ?
 
-			.fill 38 ; unused
+MV_pending		.byte ? ; next word waiting for the end of the sprite IRQs
+			.fill 22 ; Magic Voice decoder uses $9b/$9c and $a7/$a8
+pal_step		.byte ? ; 6 on PAL, 0 on NTSC
+tick_phase		.byte ?
+wait_phase		.byte ?
+; Scratch used only by the SID output routine, outside Magic Voice workspace.
+sid_lo          .byte ?
+sid_hi          .byte ?
+sid_save_x      .byte ?
+sid_save_y      .byte ?
+sid_frac_lo     .byte ?
+sid_frac_hi     .byte ?
+sid_delta_lo    .byte ?
+sid_delta_hi    .byte ?
+                .fill 4 ; includes Magic Voice scratch at $bd/$be
 
 firing_status		.fill MAX_ACTORS
 			FIRING_BULLET_ACTIVE	= $80
@@ -465,8 +480,9 @@ tmp_00e9		.byte ? ; used as various local variables
 
 
 
-	* = $200
-is_MV_missing		.byte ? ; 0: Magic Voice cartridge is present 1: no MV cartridge
+	.endv
+	.virtual $200
+is_MV_missing		.byte ? ; 0: Magic Voice cartridge is present nonzero: no MV cartridge
 current_dungeon		.byte ?
 prev_dungeon_layout	.byte ?
 lives_player2		.byte ?
@@ -476,7 +492,8 @@ monster_speed_tbl	 = actor_speed_tbl + MAX_PLAYERS
 
 once_in_a_while_timer	.byte ?
 
-	* = $215
+	.endv
+	.virtual $215
 time_to_invis_counter	.fill MAX_ACTORS
 
 actor_type_tbl		.fill MAX_ACTORS
@@ -518,10 +535,12 @@ high_score_5		.fill 6
 
 bullet_move_counter	.byte ?
 
-	* = $26D
+	.endv
+	.virtual $26D
 tmp_score		.byte ?
 
-	* = $26F
+	.endv
+	.virtual $26F
 music_speed		.byte ?
 curr_sfx_idx		.byte ?
 next_sfx_idx		.byte ?
@@ -539,8 +558,7 @@ next_sfx_idx		.byte ?
 			SFX_WIZARD_KILLED = $0b
 			SFX_NO_SFX = $80
 
-
-
+	.endv
 
 	; screen ram locations
 	SCR_04C8 = $04C8
@@ -592,40 +610,40 @@ next_sfx_idx		.byte ?
 	SCR_07CE = $07CE
 
 
-	SPRITE_PTR = $07F8
+	SPRITE_PTR = $4020
 
 	nmi_handler = $1F47
 
 	; calls of the Magic Voice interface
 	MV_RESET = $C003
 	MV_GET_STATUS = $C006
-	MV_SAY_IT = $C009
+	MV_SAY_IT = $C00C ; vocabulary in PRG RAM, not a pass-through cartridge
 	MV_SET_SPEED = $C00F
 	MV_SET_SPEECH_TABLE = $C012
 	MV_ENABLE_COMPLETION_CODE = $C015
 	MV_COMPLETION_HOOK = $C018
 
 	; chip registers
-	VIC_S0X = $D000
-	VIC_S0Y = $D001
-	VIC_S1X = $D002
-	VIC_S1Y = $D003
-	VIC_D004 = $D004
-	VIC_D005 = $D005
-	VIC_D010 = $D010
+	VIC_S0X = $4000
+	VIC_S0Y = $4001
+	VIC_S1X = $4002
+	VIC_S1Y = $4003
+	VIC_D004 = $4004
+	VIC_D005 = $4005
+	VIC_D010 = $4010
 	VIC_D011 = $D011
 	VIC_D012 = $D012
-	VIC_D015 = $D015
+	VIC_D015 = $4015
 	VIC_D016 = $D016
 	VIC_D019 = $D019
-	VIC_D01C = $D01C
+	VIC_D01C = $401C
 	VIC_D020 = $D020
 	VIC_D021 = $D021
 	VIC_D022 = $D022
 	VIC_D023 = $D023
-	VIC_D027 = $D027
-	VIC_D028 = $D028
-	VIC_D02B = $D02B
+	VIC_D027 = $4028
+	VIC_D028 = $4029
+	VIC_D02B = $402C
 
 	SID_FrqLo1 = $D400
 	SID_FrqHi1 = $D401
@@ -702,30 +720,36 @@ next_sfx_idx		.byte ?
 ;
 ;============================================================
 
-	; code start at $8000 because that's where the cartridge is mapped into the memory
-	* = $8000
-
-	; when the C64 powers on, the KERNAL routines look at $8000 to see if there is a header for a cartridge that takes over the boot process
-	; this is that header
-
-	 ; boot address
-	.word start
-
-	; nmi vector
-	.word nmi_handler
-
-	; magic signature "CBM80" - this is what the KERNAL looks for
-	.enc "petscii"
-	.text "CBM80"
-
-	; end of header
+	; Standard BASIC PRG: 10 SYS20480. Charset overwrites stub after start.
+	* = $0801
+	.word basic_end
+	.word 10
+	.byte $9e,$32,$30,$34,$38,$30,0
+basic_end
+	.word 0
+	.fill $1000-*, 0
+	.include "inc.scenery.asm"
+	.fill $1d00-*, 0
+	.include "inc.arcade_trial.asm"
+	.fill $5000-*, 0
+	* = $5000
 
 start
+	SEI
+	LDX #$FF
+	TXS
+	LDA #$7F
+	STA $DC0D
+	STA $DD0D
+	LDA $DC0D
+	LDA $DD0D
+	LDA #0
+	STA $D01A
 
 	; various initialization routines
 
 	; set up memory layout
-	LDA #$57 ; RAM / CART / RAM / IO / KERNAL
+	LDA #$36 ; RAM / RAM / RAM / IO / KERNAL
 	STA $01
 	LDA #$2F
 	STA $00
@@ -733,18 +757,22 @@ start
 	; set up IRQ and NMI handlers
 	SEI
 
+	JSR clock_init
 	JSR copy_nmi_hander_to_ram
 	PTR_SET $0318, nmi_handler
-
 	PTR_SET $0314, irq_handler
-
-	JSR init_sid_cia_mem
 	JSR reset_scores
 	JSR reset_per_dungeon_stuff
 
 init_stuff ; nmi handler jumps here
-	JSR create_sprites
-	JSR init_cset
+	SEI
+	JSR mux_init
+	; Arcade atlas is loaded in place. Keep the original routine for reference.
+	NOP
+	NOP
+	NOP
+	JSR mux_make_masks
+	JSR scenery_init
 
 	; disable CIA IRQs
 	LDA #$7F
@@ -752,6 +780,9 @@ init_stuff ; nmi handler jumps here
 	LDA CIA1_IRQ ; clear any pending CIA IRQ
 
 	; TODO: effectively clears bit 3 (userport data PA 2), but why?
+	LDA $DD02
+	ORA #$03
+	STA $DD02
 	LDA #$93
 	STA CIA2_PORTA
 
@@ -798,6 +829,7 @@ start_dungeon
 
 	; GET READY ... GO
 	JSR vic_init
+	JSR mux_load_monsters
 	JSR get_ready_go_screen
 
 	; DOUBLE SCORE DUNGEON / bonus player
@@ -808,7 +840,7 @@ start_dungeon
 	JSR clear_screen
 	JSR draw_playfield
 	JSR draw_dungeon
-	JSR draw_score_boxes
+	JSR scenery_draw
 	JSR score.print
 	JSR score.print.only_player2
 	JSR draw_player1_lives
@@ -879,7 +911,7 @@ normal_gameplay_loop
 	;
 
 	; check keyboard (pause / easter egg)
-	JSR check_keyboard
+	JSR paced_keyboard
 
 	; next actor
 	INC actual_actor
@@ -949,8 +981,8 @@ _is_player
 	; check if player's animation counter has underflown - if so, reset the counter and move the player
 	LDA animation_timer_tbl,X
 	BPL normal_gameplay_loop ; no underflow, skip movement
-	LDA #$00
-	STA animation_timer_tbl,X
+	JSR reset_player_tick
+	NOP
 	JMP _handle_movement
 
 
@@ -1096,12 +1128,7 @@ MV_tbl
 	.word ><MV_tbl_end-MV_tbl ; size of the table ($4c, $24 entries)
 	.byte $FF,$20 ; unknown
 	; a list of offsets (from the beginning of this table) to the speech data for each word
-	_ = (MV_word_0,MV_word_1,MV_word_2,MV_word_3,MV_word_4,MV_word_5,MV_word_6,
-		MV_word_7,MV_word_8,MV_word_9,MV_word_10,MV_word_11,MV_word_12,MV_word_13,
-		MV_word_14,MV_word_15,MV_word_16,MV_word_17,MV_word_18,MV_word_19,MV_word_20,
-		MV_word_21,MV_word_22,MV_word_23,MV_word_24,MV_word_25,MV_word_26,MV_word_27,
-		MV_word_28,MV_word_29,MV_word_30,MV_word_31,MV_word_32,MV_word_33,MV_word_34,
-		MV_word_35) - MV_tbl
+	_ = (MV_word_0,MV_word_1,MV_word_2,MV_word_3,MV_word_4,MV_word_5,MV_word_6,		MV_word_7,MV_word_8,MV_word_9,MV_word_10,MV_word_11,MV_word_12,MV_word_13,		MV_word_14,MV_word_15,MV_word_16,MV_word_17,MV_word_18,MV_word_19,MV_word_20,		MV_word_21,MV_word_22,MV_word_23,MV_word_24,MV_word_25,MV_word_26,MV_word_27,		MV_word_28,MV_word_29,MV_word_30,MV_word_31,MV_word_32,MV_word_33,MV_word_34,		MV_word_35) - MV_tbl
 	.word ><_
 MV_tbl_end
 	; end of table marker
@@ -1277,14 +1304,32 @@ MV_word_35
 ; -----------------------------------------
 
 vic_init .proc
+	PHP
+	SEI
 	; initialize VIC and set the initial positions for the monsters
 
 	LDY #$22
 _copy
 	LDA _vic_contents,Y
 	STA $D004,Y
+	CPY #$0D
+	BCC _shadow
+	CPY #$11
+	BEQ _shadow
+	CPY #$18
+	BNE _next
+_shadow
+	STA $4004,Y
+_next
 	DEY
 	BPL _copy
+	LDA #$00
+	STA mux_phase
+	LDA #$DC
+	STA VIC_D012
+	LDA #$01
+	STA VIC_D019
+	PLP
 	RTS
 _vic_contents
 	.byte $4F,$4D,$7F,$35,$97,$7D,$C7,$4D
@@ -1548,7 +1593,7 @@ _odd	AND #$0F
 
 	; set up dungeon block pointer
 	TAX
-	PTR_SET_LOTBL_X dungeon_block_ptr, dungeon_block_tbl
+	PTR_SET_TBL_X2 dungeon_block_ptr, dungeon_block_tbl
 
 	; draw a single block
 	LDX #$08
@@ -1583,6 +1628,7 @@ _odd	AND #$0F
 	BPL draw_block
 	RTS
 
+; Keep all dungeon block pointers on one 256-byte page.
 dungeon_block_00	.byte $00,$0f,$00,$0f,$0f,$0f,$00,$0f,$00
 dungeon_block_01	.byte $01,$0f,$00,$01,$0f,$0f,$01,$0f,$00
 dungeon_block_02	.byte $02,$02,$02,$0f,$0f,$0f,$00,$0f,$00
@@ -1605,7 +1651,7 @@ block_offsets	; offsets for drawing 3x3 blocks on screen
 
 dungeon_block_mirror_pair_tbl	.byte $00,$04,$02,$06,$01,$05,$03,$07,$08,$0C,$0A,$0E,$09,$0D,$0B,$0F
 
-dungeon_block_tbl	.lo_tbl (dungeon_block_00,dungeon_block_01,dungeon_block_02,dungeon_block_03,dungeon_block_04,dungeon_block_05,dungeon_block_06,dungeon_block_07,dungeon_block_08,dungeon_block_09,dungeon_block_10,dungeon_block_11,dungeon_block_12,dungeon_block_13,dungeon_block_14,dungeon_block_15)
+dungeon_block_tbl	.lohi_tbl (dungeon_block_00,dungeon_block_01,dungeon_block_02,dungeon_block_03,dungeon_block_04,dungeon_block_05,dungeon_block_06,dungeon_block_07,dungeon_block_08,dungeon_block_09,dungeon_block_10,dungeon_block_11,dungeon_block_12,dungeon_block_13,dungeon_block_14,dungeon_block_15)
 
 screen_tbl		.lo_tbl     ($0403,$0406,$0409,$040C,$040F,$0412, $047B,$047E,$0481,$0484,$0487,$048A, $04F3,$04F6,$04F9,$04FC,$04FF,$0502, $056B,$056E,$0571,$0574,$0577,$057A, $05E3,$05E6,$05E9,$05EC,$05EF,$05F2, $065B,$065E,$0661,$0664,$0667,$066A)
 
@@ -2061,11 +2107,15 @@ _no_coll_y
 	; update sprite position
 	LDX actor_sprite_pos_offset
 	LDA tmp_sprite_x
+	; Commit the two parts of X together for the raster snapshot.
+	PHP
+	SEI
 	STA VIC_S0X,X
 	LDA VIC_D010
 	AND actor_bit_0
 	ORA actor_x_9th_bit
 	STA VIC_D010
+	PLP
 	LDA tmp_sprite_y
 	STA VIC_S0Y,X
 	LDA actor_heading_x
@@ -2150,8 +2200,8 @@ _update_animation_phase
 _dont_update_animation_phase
 	LDX actual_actor
 	LDY actor_type_tbl,X
-	PTR_SET_LOTBL_Y horiz_anim_ptr, horizontal_animation_ptr_tbl
-	PTR_SET_LOTBL_Y vert_anim_ptr, vertical_animation_ptr_tbl
+	PTR_SET_TBL_Y2 horiz_anim_ptr, horizontal_animation_ptr_tbl
+	PTR_SET_TBL_Y2 vert_anim_ptr, vertical_animation_ptr_tbl
 
 	; set sprite color
 	LDA type_color_tbl,Y
@@ -2577,6 +2627,7 @@ MV_hook_code
 
 ; -----------------------------------------
 
+	.fill sprites_rom + 5*54 - *, 0
 	.include "inc.sprites_monsters1.asm"
 
 ; -----------------------------------------
@@ -2620,6 +2671,7 @@ reset_scores .proc
 
 ; -----------------------------------------
 
+	.fill sprites_rom + 18*54 - *, 0
 	.include "inc.sprites_misc.asm"
 
 ; -----------------------------------------
@@ -2646,10 +2698,7 @@ _set_colors
 	; wait four frames
 	LDY #$03
 _wait_frame
--	LDA VIC_D011
-	BPL -
--	LDA VIC_D011
-	BMI -
+	JSR wait_game_tick
 	DEY
 	BPL _wait_frame
 
@@ -2668,7 +2717,9 @@ flashing_background_colors	.byte $02,$00,$06,$00
 
 ; -----------------------------------------
 
+	.fill sprites_rom + 27*54 - *, 0
 	.include "inc.sprites_monsters2.asm"
+	.cerror * - sprites_rom != 39*54, "packed sprite layout mismatch"
 
 ; -----------------------------------------
 
@@ -3003,8 +3054,8 @@ read_joy_direction .proc
 ;     p1 and p2 have the same horizontal sprites but different vertical ones
 ;     worluk has only sprites for horizontal movement - it seems there was just no space left for that in the C64 version
 ;     the type between thorwor and worluk is not used, it's filled with worluk's animation as a placeholder
-horizontal_animation_ptr_tbl	.lo_tbl_1 anim_pl_h, anim_pl_h, anim_bw_v, anim_gw_h, anim_tw_v, anim_vl_h, anim_vl_h, anim_ww_h
-vertical_animation_ptr_tbl	.lo_tbl_1 anim_p2_v, anim_p1_v, anim_bw_h, anim_gw_v, anim_tw_h, anim_vl_h, anim_vl_h, anim_ww_v
+horizontal_animation_ptr_tbl	.lohi_tbl_1 anim_pl_h, anim_pl_h, anim_bw_v, anim_gw_h, anim_tw_v, anim_vl_h, anim_vl_h, anim_ww_h
+vertical_animation_ptr_tbl	.lohi_tbl_1 anim_p2_v, anim_p1_v, anim_bw_h, anim_gw_v, anim_tw_h, anim_vl_h, anim_vl_h, anim_ww_v
 
 type_color_tbl = *-1
 		.byte $06,$07,$0E,$07,$0A,$00,$07,$0E
@@ -3099,7 +3150,7 @@ _cset_cpy_2
 	BPL _cset_cpy_2
 
 	; make char rom visible
-	LDA #$53 ; RAM / CART / RAM / CHAR ROM / KERNAL
+	LDA #$32 ; RAM / RAM / RAM / CHAR ROM / KERNAL
 	STA $01
 
 	; copy characters from the char rom
@@ -3114,7 +3165,7 @@ _cset_cpy_from_rom
 	BNE _cset_cpy_from_rom
 
 	; switch back IO instead of char rom
-	LDA #$57 ; RAM / CART / RAM / IO / KERNAL
+	LDA #$36 ; RAM / RAM / RAM / IO / KERNAL
 	STA $01
 
 	; copy packed chars
@@ -3159,7 +3210,11 @@ _copy
 ; ----------------------------------------------
 
 irq_handler
-	; called in every screen refresh at raster line $1B
+	LDA mux_phase
+	BEQ mux_original_irq
+	JMP mux_render_irq
+mux_original_irq
+	; called once per video frame at raster line 220
 
 
 	; acknowledge irq
@@ -3167,21 +3222,53 @@ irq_handler
 	STA VIC_D019
 
 	AND #$01
-	BEQ _run_timer ; skip the rest if it was not a raster interrupt - though I have no idea how that could happen (and have never seen happening)
+	BEQ irq_return ; ignore non-raster interrupts
 
-	; the value of this counter is basically used as a random number
-	DEC random_number
-
-	; decrease animation timer for players and the bullets
-	DEC animation_timer_tbl
-	DEC animation_timer_tbl+1
-	DEC bullet_move_counter
-
-	; save pointer
+	; Save once, including when two game ticks share one PAL frame.
 	LDA tmp_0014_ptr
 	STA tmp_irq_ptr_save
 	LDA tmp_0014_ptr+1
 	STA tmp_irq_ptr_save+1
+
+	JSR scenery_tick
+	LDA tick_phase
+	CLC
+	ADC pal_step
+	CMP #31
+	BCC +
+	SBC #31
+	STA tick_phase
+	JSR game_tick
+	JMP plan_frame
++	STA tick_phase
+plan_frame
+	; Arm line zero before planning. A pending IRQ survives a late plan.
+	LDA #$01
+	STA mux_phase
+	LDA #$00
+	STA VIC_D012
+	JSR mux_prepare
+
+	; restore pointer
+	LDA tmp_irq_ptr_save
+	STA tmp_0014_ptr
+	LDA tmp_irq_ptr_save+1
+	STA tmp_0014_ptr+1
+
+irq_return
+	; restore registers and end irq
+	PLA
+	TAY
+	PLA
+	TAX
+	PLA
+	RTI
+
+game_tick
+	DEC random_number
+	DEC animation_timer_tbl
+	DEC animation_timer_tbl+1
+	DEC bullet_move_counter
 
 	LDA is_title_screen
 	BEQ _dont_skip_ingame_processing
@@ -3218,10 +3305,11 @@ _check_invisibility_timers
 	LDA #$0A ; will be invisible again after 10 seconds
 	STA time_to_invis_counter,X
 	DEC actor_speed_tbl,X
-	; skip burwors (light blue sprites)
-	LDA VIC_D027,X
-	AND #$0F
-	CMP #$0E
+	; A dying actor cycles colors, so color cannot identify a Burwor.
+	; Keep the speed update above for any later replacement.
+	LDA actor_type_tbl,X
+	BEQ _not_invisible
+	CMP #BURWOR
 	BEQ _not_invisible
 	; switch off sprite visibility
 	LDA power_of_2_tbl,X
@@ -3275,22 +3363,7 @@ _end_of_timer_section
 
 	JSR sfx.play
 	JSR jingles.play
-	LDA #$C8
-	STA VIC_D012
-
-	; restore pointer
-	LDA tmp_irq_ptr_save
-	STA tmp_0014_ptr
-	LDA tmp_irq_ptr_save+1
-	STA tmp_0014_ptr+1
-
-	; restore registers and end irq
-	PLA
-	TAY
-	PLA
-	TAX
-	PLA
-	RTI
+	RTS
 
 sfx_by_priority	.byte $14,$06,$05,$09,$01,$07,$02,$04,$0B,$0C,$12,$11
 
@@ -3374,21 +3447,29 @@ init_sid_cia_mem .proc
 	TYA
 
 	; zero out variable storage area: the zero page (actually $0002-$0102, because $00 and $01 are reserved by the CPU) and $0200-$0300
--	STA $02,Y
-	STA $0200,Y
+-	CPY #$FE
+	BCS +
+	STA $02,Y
++	STA $0200,Y
 	INY
 	BNE -
 
-	JSR KERNAL_IOINIT ; Initialize CIA's, SID volume; setup memory configuration; set and start interrupt timer.
-
+	; BASIC already initialized the CIAs. Do not call IOINIT (changes banking).
 	SEI
+	LDA #$7F
+	STA $DC0D
+	STA $DD0D
+	LDA $DC0D
+	LDA $DD0D
 
 	; random seed :)
 	LDA VIC_D012
 	EOR #$55
 	STA random_number
 
-	JSR MV_init
+	JSR MV_init ; detect the optional cartridge and install our vocabulary
+	NOP ; preserve the standalone code layout
+	NOP
 
 	; reset high scores
 	; fill up with spaces
@@ -3678,6 +3759,9 @@ _end
 
 ;============================================================
 
+jingle_notes = ($0598,$0647,$070C,$0A8F,$0B30,$0E18,$11C3,$12D1,$151F,$1660,$1A9C,$10C3)
+ingame_notes = ($0300,$0325,$0340)
+
 jingles	.block
 
 ; -----------------------------------------
@@ -3716,7 +3800,7 @@ _init_snd
 	STA SID_FltMod_Vol
 
 	; initialize pattern pointer
-	PTR_SET_LOTBL_X2 snd_pattern_ptr,snd_pattern_ptr_tbl
+	PTR_SET_TBL_X snd_pattern_ptr,snd_pattern_ptr_tbl
 
 	LDA #$21
 	STA SID_WV1
@@ -3743,7 +3827,7 @@ _do_vibrato
 	LDA snd_duration
 	AND #$07
 	TAX
-	LDA snd_vibrato_tbl,X
+	JSR sid_vibrato
 	STA snd_vibrato
 	LDA #$00
 	STA snd_voice_offset
@@ -3768,28 +3852,25 @@ _end_of_music
 	RTS
 
 snd_vibrato_tbl	.byte $00,$14,$3C,$64,$78,$64,$3C,$14
-snd_freq	.lohi_tbl_1 $0598,$0647,$070C,$0A8F,$0B30,$0E18,$11C3,$12D1,$151F,$1660,$1A9C,$10C3
+snd_freq	.lohi_tbl_1 jingle_notes
 
 snd_set_sound_freq
-	LDA (snd_pattern_ptr),Y
-	BEQ _set_freq_lo
+	LDA pal_step
+	BEQ +
+	JMP sid_pal_jingle
++	LDA (snd_pattern_ptr),Y
+	BEQ _rest
 	TAX
 	LDA snd_vibrato
 	CLC
 	ADC snd_freq.lo,X
-_set_freq_lo
-	LDX snd_voice_offset
-	STA SID_FrqLo1,X
-	INC snd_voice_offset ; TODO: this is stupid, really, just use SID_FrqHi1 in the next STA
-	LDA (snd_pattern_ptr),Y
-	BEQ _set_freq_hi
-	TAX
+	STA sid_lo
 	LDA snd_freq.hi,X
-	ADC #$00
-_set_freq_hi
-	LDX snd_voice_offset
-	STA SID_FrqLo1,X
-	RTS
+	ADC #0
+	JMP sid_output_note
+_rest
+	STA sid_lo
+	JMP sid_output_note
 	.pend
 
 ; -----------------------------------------
@@ -3799,6 +3880,7 @@ _set_freq_hi
 ;============================================================
 
 
+	.fill $7b15-*,0 ; retain the NTSC sound data layout
 sfx	.block
 ;
 ; in-game music + sfx player
@@ -3806,7 +3888,7 @@ sfx	.block
 ;
 snd_voice_base_tbl .lohi_tbl_1 $d400, $d407, $d40e, $d415
 
-snd_pitch_tbl .lohi_tbl_1 $0300, $0325, $0340
+snd_pitch_tbl .lohi_tbl_1 ingame_notes
 
 ; -----------------------------------------
 
@@ -3922,12 +4004,7 @@ _prepare_to_sid_copy
 	STX snd_sfx_no_of_channels_idx ; number of channels used index: 1 - 2 channels, 2 - 1 channels
 	LDY bytes_to_copy_into_sid_tbl-1,X ; X is 1-based
 	JSR snd_set_up_sfx_base_sid_ptr
-_copy_to_sid
-	LDA (snd_sfx_ptr),Y
-	DEY
-	STA (snd_voice_base_ptr),Y
-	BNE _copy_to_sid
-	RTS
+	JMP sid_start_effect
 
 .pend
 
@@ -3985,11 +4062,8 @@ _inc_freq
 	LDA SID_Env
 	JSR increase_sfx_freq
 _set_freq_to_sid
-	INY
-	STA (snd_voice_base_ptr),Y
-	DEY
-	LDA snd_sfx_freq_lo
-	STA (snd_voice_base_ptr),Y
+	; Apply the pitch change after both oscillator and envelope modulation.
+	JSR sid_write_effect
 	; if it's a dual channel effect do this also for the second channel
 	CPX #$01
 	BNE _filter_manipulation
@@ -4081,6 +4155,7 @@ snd_set_up_sfx_base_sid_ptr .proc
 ; the effects
 ; see _sfx_player for an explanation of what each byte means
 
+	.fill $7c74-*,0
 snd_sfx_1	.byte $51,$25,$13,$00,$00,$11,$00,$f0,$00,$16,$00,$08,$41,$a0,$00,$00,$00,$01,$cf,$00
 snd_sfx_2	.byte $41,$00,$1d,$c0,$01,$43,$00,$f0,$88,$00,$00,$08,$41,$c0,$00,$00,$00,$01,$cf,$03
 snd_sfx_3	.byte $41,$25,$03,$00,$00,$81,$0a,$00,$00,$00,$00,$00,$01,$09,$00,$00,$00,$01,$cf,$00
@@ -4120,7 +4195,7 @@ snd_pattern_2	.byte $c8,$03,$0c,$0b,$00
 	; game over (game over tune is pattern 3 + pattern 1)
 snd_pattern_3	.byte $54,$03,$08,$0a,$54,$03,$07,$09,$00
 
-snd_pattern_ptr_tbl .lo_tbl_1 snd_pattern_1, snd_pattern_2, snd_pattern_3
+snd_pattern_ptr_tbl .lohi_tbl_1 snd_pattern_1, snd_pattern_2, snd_pattern_3
 
 
 ; -----------------------------------------
@@ -4136,12 +4211,14 @@ say .proc
 	; code of the sentence is in Y
 	LDA is_MV_missing
 	BNE _dont_say
+	LDA MV_pending
+	BNE _dont_say
 	STY MV_sentence
 	JSR MV_GET_STATUS
 	BNE _dont_say
 	LDY MV_sentence
 	; set up pointer to sentence
-	PTR_SET_LOTBL_Y MV_sentence_ptr, magic_voice.sentences_ptr_tbl
+	PTR_SET_TBL_Y2 MV_sentence_ptr, magic_voice.sentences_ptr_tbl
 
 	; set up index (words in sentence are read from the end backwards)
 	LDY #$00
@@ -4150,35 +4227,40 @@ say .proc
 	TAY
 	TAX
 
-	; wait until Magic Voice is ready
+	; register one completion per word with the firmware
 -	JSR MV_ENABLE_COMPLETION_CODE
 	DEX
 	BNE -
 
-	; get first word
-	LDA (MV_sentence_ptr),Y
-	LDX #$01
-	JSR MV_SAY_IT
+	; The ROM waits for the chip. Never block a sprite change here.
+	INC MV_pending
 _dont_say
 	RTS
 .pend
 
-; -----------------------------------------
-
 completion .proc
-	; called by Magic Voice when speaking a word is completed
-
-	; say next word
+	; Called from the cartridge NMI. The final word has no callback.
 	DEC MV_sentence_idx
-	LDY MV_sentence_idx
-	LDA (MV_sentence_ptr),Y
-	LDX #$01
-	JSR MV_SAY_IT
+	INC MV_pending
 	RTS
 .pend
 
-; -----------------------------------------
-
+start_word .proc
+	BIT $df80
+	BVC wait
+	LDA $d012
+	CMP #165 ; leave at least 55 lines before the IRQ at 220
+	BCS wait
+	LDY MV_sentence_idx
+	LDA (MV_sentence_ptr),Y
+	LDX #1
+	JSR MV_SAY_IT
+	SEI ; the driver returns with IRQs enabled
+	LDA #0
+	STA MV_pending
+wait
+	RTS
+.pend
 
 sentence_0	.byte $03,$23,$00,$03
 sentence_1	.byte $02,$05,$04
@@ -4202,7 +4284,7 @@ sentence_18	.byte $0b,$22,$0d,$0d,$0d,$0d,$21,$21,$21,$20,$20,$20
 sentence_19	.byte $05,$0d,$0d,$0d,$0d,$11
 sentence_20	.byte $04,$02,$01,$23,$00
 
-sentences_ptr_tbl .lo_tbl (sentence_0,sentence_1,sentence_2,sentence_3,sentence_4,sentence_5,sentence_6,sentence_7,sentence_8,sentence_9,sentence_10,sentence_11,sentence_12,sentence_13,sentence_14,sentence_15,sentence_16,sentence_17,sentence_18,sentence_19,sentence_20)
+sentences_ptr_tbl .lohi_tbl (sentence_0,sentence_1,sentence_2,sentence_3,sentence_4,sentence_5,sentence_6,sentence_7,sentence_8,sentence_9,sentence_10,sentence_11,sentence_12,sentence_13,sentence_14,sentence_15,sentence_16,sentence_17,sentence_18,sentence_19,sentence_20)
 
 .bend
 
@@ -4289,15 +4371,16 @@ move_bullets .proc
 
 	screen_ptr = tmp_0014_ptr
 
-	; move bullets on every 2nd screen refresh
+	; move bullets on every second game tick
 	LDA bullet_move_counter
 	BMI _check_bullets
 	RTS
 _check_bullets
-	LDA #$01
-	STA bullet_move_counter
+	JSR reset_bullet_tick
+	NOP
+	NOP
 
-	; monster bullets are moved in only every 4th screen refresh
+	; monster bullets are moved in only every fourth game tick
 	; except for the Wizard - its bullets as fast as the players'
 	INC monster_bullet_move_counter
 	LDX #MAX_ACTORS-1
@@ -4496,8 +4579,8 @@ display_copyright_and_high_scores .proc
 	JSR check_if_game_is_started
 	RTS
 
-text_01	.text_line $0E,$01,$09,"©1980 midway mfg. co."
-text_02	.text_line $0E,$03,$0C,  "©1983 commodore"
+text_01	.text_line $0E,$01,$09,"(c)1980 midway mfg. co."
+text_02	.text_line $0E,$03,$0C,  "(c)1983 commodore"
 text_03	.text_line $0A,$06,$0E,    "high scores"
 text_04	.text_line $0A,$16,$0F,     "get ready"
 
@@ -4508,6 +4591,7 @@ text_ptr	.lohi_tbl (text_01, text_02, text_03, text_04)
 ; -----------------------------------------
 
 print_enemies_table .proc
+	JSR mux_load_wizard
 	; displays the names and score values of enemies
 
 	; hires, scroll pos 0
@@ -4854,7 +4938,7 @@ print_radar_title	.proc
 	tmp_color = tmp_00e9
 
 	; set up pointer
-	PTR_SET_LOTBL_X title_ptr, title_text_tbl
+	PTR_SET_TBL_X2 title_ptr, title_text_tbl
 
 	; get color
 	LDA title_color_tbl,X
@@ -4891,7 +4975,7 @@ title_text_7	.text " ___worluk__ "
 title_text_8	.text "wizard_of_wor"
 title_text_9	.text "double__score"
 
-title_text_tbl	.lo_tbl title_text_0,title_text_1,title_text_2,title_text_3,title_text_4,title_text_5,title_text_6,title_text_7,title_text_8,title_text_9
+title_text_tbl	.lohi_tbl title_text_0,title_text_1,title_text_2,title_text_3,title_text_4,title_text_5,title_text_6,title_text_7,title_text_8,title_text_9
 
 title_color_tbl	.byte $02,$02,$02,$06,$07,$02,$07,$07,$07,$07
 
@@ -4955,6 +5039,7 @@ _check_hitbox
 
 	;   it was just floor or wall
 _continue_check
+next_cell = *
 	LDX tmp_hitbox_char_no
 	DEX
 	BPL _check_hitbox
@@ -4965,8 +5050,8 @@ _continue_check
 
 _some_collision
 	; now we need to find out if we are checking a player or a monster as different things can hurt them
-	STY tmp_hitbox_offset
-	TAY
+	JMP scenery_hitbox
+resume_collision = *
 	LDX actual_actor
 	CPX #MAX_PLAYERS
 	BCC _check_players
@@ -5069,7 +5154,7 @@ _no_monster_head_removal
 	STA next_sfx_idx
 	; set monster's sprite to BOOM1
 	LDA #BOOM1
-	STA SPRITE_PTR,Y
+	JSR show_monster_boom
 _not_monster_is_hit
 
 	LDA #$04
@@ -5138,10 +5223,11 @@ actor_is_dying .proc
 	LDA animation_counter_tbl,X
 	BMI _flash_player
 
-	INC VIC_D027,X
-	DEC animation_timer_tbl,X
-	BPL _quit
-	; prime timer again
+	; The explosion uses game ticks, independently of movement and AI.
+	LDA irq_timer_frame
+	JSR boom_step
+	BCC _quit
+	; Preserve the old cooldown for any replacement monster.
 	LDA #$1E
 	STA animation_timer_tbl,X
 	; cycle between BOOM1 and BOOM2 sprites
@@ -5201,7 +5287,7 @@ _flash_player
 	LDA #$04
 	STA animation_counter_tbl,X
 	LDA #BOOM1
-	STA SPRITE_PTR,X
+	JSR show_player_boom
 	BNE _quit
 .pend
 
@@ -5755,7 +5841,7 @@ _check_death
 	JMP actor_is_dying  ; it's dying
 _its_alive
 	JSR check_hitbox_of_current_actor
-	JSR check_keyboard
+	JSR paced_keyboard
 	BNE _movement ; always branch
 
 _is_worluk_dying
@@ -5795,8 +5881,8 @@ _movement
 	JMP worluk_gameplay_loop
 
 _move_player
-	LDA #$00
-	STA animation_timer_tbl,X
+	JSR reset_player_tick
+	NOP
 	BEQ _set_sfx ; always branch
 
 _move_worluk
@@ -5896,6 +5982,7 @@ enter_wizard_of_wor
 	AND #$FB
 	STA VIC_D015
 
+	JSR mux_load_wizard
 	LDX #$08 ; wizard of wor
 	JSR print_radar_title
 
@@ -5988,7 +6075,7 @@ _check_player_dead
 
 _player_alive
 	JSR check_hitbox_of_current_actor
-	JSR check_keyboard
+	JSR paced_keyboard
 	BNE _movement ; always branch
 
 
@@ -6041,10 +6128,7 @@ _screen_on
 	STA VIC_D023
 _keep_color
 	; wait a frame
--	LDA VIC_D011
-	BPL -
--	LDA VIC_D011
-	BMI -
+	JSR wait_game_tick
 
 	; more frames?
 	DEX
@@ -6064,8 +6148,8 @@ _movement
 	JMP wizard_gameplay_loop
 
 _move_player
-	LDA #$00
-	STA animation_timer_tbl,X
+	JSR reset_player_tick
+	NOP
 	BEQ _actually_move ; always branch
 
 _handle_wizard
@@ -6551,7 +6635,7 @@ _bonus_life
 -	LDY draw_dungeon.block_offsets,X
 	LDA block_player1,X
 	STA SCR_073C,Y
-	LDA #$07
+	LDA bonus_yellow,X
 	STA COL_DB3C,Y
 	DEX
 	BPL -
@@ -6566,7 +6650,7 @@ _no_player1_bonus_life
 -	LDY draw_dungeon.block_offsets,X
 	LDA block_player2,X
 	STA SCR_0728,Y
-	LDA #$06
+	LDA bonus_blue,X
 	STA COL_DB28,Y
 	DEX
 	BPL -
@@ -6621,22 +6705,14 @@ text_2	.text "dedicated to mom and dad"
 ; -----------------------------------------
 
 wait_x_seconds .proc
-	; wait for X * 60 screen refreshes which is a second on NTSC machines but it's 1.2 seconds on PAL machines
+	; retain the original inclusive loop (61 NTSC ticks per unit)
 	;  X: seconds to wait
 
 	LDY #60
 
-	; wait while actual raster line is > 255
--	LDA VIC_D011
-	BPL -
-
-	; wait while actual raster line is < 255
--	LDA VIC_D011
-	BMI -
-
-	; vertical retrace  ended, check if a second has elapsed
+-	JSR wait_game_tick
 	DEY
-	BPL --
+	BPL -
 
 	; check if we have to wait more seconds
 	DEX
@@ -6696,7 +6772,7 @@ print_letter .proc
 	src_ptr = tmp_text_hi_ptr
 
 	; get offset to char data
-	PTR_SET_LOTBL_X src_ptr, letter_ptr_tbl
+	PTR_SET_TBL_X2 src_ptr, letter_ptr_tbl
 
 	LDA #$13
 	STA char_counter
@@ -6790,7 +6866,7 @@ _print_letters
 
 ; --------------------------------------------------------------
 
-letter_ptr_tbl .lo_tbl letter_00, letter_01, letter_02, letter_03, letter_04, letter_05, letter_06, letter_07, letter_08, letter_09, letter_10, letter_11, letter_12, letter_13, letter_14, letter_15
+letter_ptr_tbl .lohi_tbl letter_00, letter_01, letter_02, letter_03, letter_04, letter_05, letter_06, letter_07, letter_08, letter_09, letter_10, letter_11, letter_12, letter_13, letter_14, letter_15
 
 screen_offset_tbl
 	.byte $00,$01,$02,$03,$28,$29,$2A,$2B
@@ -6828,3 +6904,10 @@ word_len_tbl	.byte $05,$04,$06,$02,$04,$01,$02,$00,$03
 
 	; unused bytes
 	.byte $FF,$0C,$CB
+
+	.include "inc.multiplexer.asm"
+	.include "inc.clock.asm"
+sid_effect_player = sfx.play
+sid_jingle_player = jingles.play
+	.include "inc.sid_pitch.asm"
+	.cerror * > $d000, "Standalone code overlaps I/O area"
