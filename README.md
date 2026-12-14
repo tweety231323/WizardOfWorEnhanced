@@ -1,6 +1,6 @@
-# C64 Wizard of Wor Disassembly
+# C64 Wizard of Wor Enhanced
 
-### About the disassembled code
+### About the code
 
 This is an assembler source code for the C64 version of Wizard of Wor - however, it's _NOT_ the original source code but rather the result of a reverse engineering effort.
 
@@ -14,11 +14,7 @@ The source code is in `the wizard_of_wor.asm` file and the sprite data is includ
 
 To compile it:
 
-`64tass -a wizard_of_wor.asm -b -o wow.bin`
-
-This produces a raw binary file. You can flash it into a standard 16K cartridge or convert it into a CRT image to be used with emulators and modern cartridges like Easyflash, 1541 Ultimate, Turbo Chameleon 64 etc. For conversion you can use the `cartconv` utility from the [VICE](https://vice-emu.sourceforge.io/) package:
-
-`cartconv -i wow.bin -o wow.crt -t normal`
+`64tass -o wizard_of_wor.prg wizard_of_wor.asm`
 
 ## Introduction to the Code
 
@@ -125,3 +121,9 @@ Its loop is also very similar to the normal loop with a few differences.
 * The Game Over screen is shown and the music is played
 * The high scores are updated.
 * Back to the title screen.
+
+#### Enhanced edition
+
+* Sprite Multiplexer was added.
+* Each actor and the explosions now have more colors.
+* The sparkling stars in the background are added.
