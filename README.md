@@ -1,5 +1,9 @@
 # C64 Wizard of Wor Enhanced
 
+### Download
+
+Get the .prg file from Releases.
+
 ### About the code
 
 This is an assembler source code for the C64 version of Wizard of Wor - however, it's _NOT_ the original source code but rather the result of a reverse engineering effort.
