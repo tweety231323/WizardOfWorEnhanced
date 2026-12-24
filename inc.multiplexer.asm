@@ -797,6 +797,7 @@ last_pair
     STA mux_phase
     LDA #220
     STA $d012
+after_pairs
     JMP resume_voice
 select_pair
     .for pair := 0, pair < 4, pair += 1

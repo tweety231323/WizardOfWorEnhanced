@@ -6912,3 +6912,5 @@ sid_effect_player = sfx.play
 sid_jingle_player = jingles.play
 	.include "inc.sid_pitch.asm"
 	.cerror * > $d000, "Standalone code overlaps I/O area"
+
+    .include "inc.voice_fifo.asm"

@@ -535,7 +535,7 @@ voice_install .proc
     PTR_SET $fffe, banked_irq
     PTR_SET $c057, refill
     LDA #$4c
-    STA $c056
+    JMP voice_setup
 done
     RTS
 calls .byte $20,$aa,$c0,$20,$25,$a1,$20,$c7,$c0
@@ -569,7 +569,8 @@ refill
     LDA mux_phase
     BNE service
     LDA $d012
-    CMP #192
+    ; Allow for an earlier NTSC game IRQ after the final handoff.
+    CMP #188
     BCC service
     CMP #220
     BCS service
@@ -577,27 +578,27 @@ refill
     AND #1
     BEQ service
 defer
-    INC postponed
-    JMP $c078
+    JMP voice_feed_ready
 finish
     DEC rendering
     LDA postponed
     BNE service
     JMP irq_return
 service
+    ; Save the acknowledgement state before a nested VIC IRQ.
+    ; X survives the driver's bank switch and the raster handler.
+    LDX postponed
     LDA #0
     STA postponed
     JSR $c0aa
     LDA mux_phase
     BNE preempt
-    TSX
-    LDA $0104,X
-    AND #4
-    BNE decode
+    ; Do not stretch a refill over the long game tick.
+    JMP decode
 preempt
     CLI
 decode
-    JSR $a125
+    JSR voice_decode
     SEI
     JMP $c05c
 .pend
