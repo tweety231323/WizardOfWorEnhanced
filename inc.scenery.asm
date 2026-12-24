@@ -61,13 +61,13 @@ boom_contrast .proc
     BIT boom_loaded
     BMI choose
     LDY boom_busy
-    LDA boom_busy,Y
+    BEQ +
+    LDY boom_busy+1
     BNE choose
-    LDA animation_counter_tbl,X
-    CMP #5
-    BCS choose
-    STA boom_phase,Y
+    INY
++   STA boom_phase,Y
     STX boom_actor
+    TAX                  ; use the clamped phase for the copy as well
     TYA
     BEQ +
     LDY #64
@@ -134,7 +134,9 @@ scenery_draw .proc
         BEQ +
         LDA $0400+page*$100,X
         BNE +
-        LDA star_map+page*star_count,Y
+        LDA star_light+page*star_count,Y
+        AND #15
+        ORA #$90
         STA $0400+page*$100,X
         LDA #5
         STA $d800+page*$100,X
@@ -203,13 +205,73 @@ star_offsets
         .endfor
         .fill star_offsets+(page+1)*star_count-*,0
     .endfor
-star_map
-    .for i := 0, i < 4*star_count, i += 1
-        .for b := 0, b < 5, b += 1
-            star_seed := (star_seed >> 1) | (((star_seed ^ (star_seed >> 12) ^ 1) & 1) << 16)
-        .endfor
-        .byte $90 | (star_seed & 15)
-    .endfor
+; Use blank cells only, also when the previous maze is visible.
+star_clear
+    JSR clear_screen
+    JMP star_backdrop
+star_ready
+    JSR star_backdrop
+    JMP get_ready_go_screen
+star_backdrop .proc
+    LDX #3
+page
+    LDA offsets,X
+    CLC
+    ADC #<star_light
+    STA random+1
+    LDA #>star_light
+    ADC #0
+    STA random+2
+    TXA
+    ORA #4
+    STA check+2
+    STA put+2
+    ORA #$d8
+    AND #$fb
+    STA color+2
+    LDY #231
+    CPX #3
+    BEQ check
+    LDY #255
+check
+    LDA $0400,Y
+    BNE next
+    ; Score boxes recolor even blank cells in the bottom three rows.
+    CPX #3
+    BNE random
+    CPY #112
+    BCC random
+    TYA
+    SBC #112          ; CPY left carry set
+-   SEC
+    SBC #40
+    BCS -
+    ADC #40
+    CMP #10
+    BCC next
+    CMP #30
+    BCS next
+random
+    LDA star_light,Y
+    CMP #$90
+    BCS next
+    EOR offsets,X
+    AND #15
+    ORA #$90
+put
+    STA $0400,Y
+    LDA #5
+color
+    STA $d800,Y
+next
+    DEY
+    BNE check
+    DEX
+    BPL page
+    RTS
+offsets .byte 0,57,127,183
+.pend
+
 star_light
     .for i := 0, i < 256+15*13, i += 1
         .for b := 0, b < 8, b += 1
@@ -222,7 +284,7 @@ star_light
 boom_copy .proc
     LDA #$80
     STA boom_loaded
-    LDA animation_counter_tbl,X
+    TXA
     ASL A
     TAX
     LDA targets,X
@@ -344,17 +406,35 @@ save
     SEC
     RTS
 cross
-    ; Bound the extra work on a wholesale change of positions.
-    INC mux_candidate
-    LDA mux_candidate
-    CMP #3
-    BCS miss
+    ; The prefix is sorted. Insert the crossing actor directly instead
+    ; of rescanning the prefix or restarting the full sort after swaps.
+    STY mux_candidate
+shift
     LDA mux_order-1,Y
     STA mux_order,Y
-    TXA
-    STA mux_order-1,Y
+    LDA mux_pair_y-1,Y
+    STA mux_pair_y,Y
     DEY
-    JMP loop
+    BEQ place
+    LDA mux_y,X
+    CMP mux_pair_y-1,Y
+    BCC shift
+    BNE place
+    TXA
+    CMP mux_order-1,Y
+    BCC shift
+place
+    TXA
+    STA mux_order,Y
+    LDA mux_y,X
+    STA mux_pair_y,Y
+    LDY mux_candidate
+    INY
+    CPY last_count
+    BNE loop
+    STY mux_count
+    SEC
+    RTS
 miss
     CLC
     RTS
@@ -428,4 +508,111 @@ boom_snapshot .proc
 draw
     JSR boom_contrast
     JMP mux_prepare.use_single
+.pend
+
+; The Magic Voice RAM driver saves A/X/Y just like the KERNAL IRQ.
+; While its DIR source is masked, let raster writes interrupt a long
+; refill. Conversely, finish a handoff already in progress before
+; entering the decoder. Never open IRQs over a partially built plan.
+voice_install .proc
+    LDA #0
+    STA rendering
+    STA postponed
+    LDA is_MV_missing
+    BNE done
+    LDX #8
+-   LDA $c056,X
+    CMP calls,X
+    BNE done
+    DEX
+    BPL -
+    ; The normal IRQ path has no cycles to spare on Y+22 fixtures.
+    ; Install the entry/exit hooks only with a matching RAM driver.
+    PTR_SET $0314, begin
+    PTR_SET finish_irq+1, finish
+    PTR_SET finish_plan.regular+1, finish
+    PTR_SET mux_irq_exit+1, finish
+    PTR_SET $fffe, banked_irq
+    PTR_SET $c057, refill
+    LDA #$4c
+    STA $c056
+done
+    RTS
+calls .byte $20,$aa,$c0,$20,$25,$a1,$20,$c7,$c0
+rendering .byte 0
+postponed .byte 0
+banked_irq
+    PHA
+    TXA
+    PHA
+    TYA
+    PHA
+begin
+    INC rendering
+    LDA mux_phase
+    BNE +
+    JMP mux_original_irq
++   JMP mux_render_irq
+refill
+    LDA rendering
+    BNE defer
+    ; A pending VIC interrupt may already be in the KERNAL prologue.
+    LDA $d019
+    AND #$81
+    CMP #$81
+    BEQ defer
+    ; NTSC has only 43 lines after the game IRQ before line zero.
+    ; Avoid starting a long decode just before that IRQ. Finish the
+    ; current plan first, then service the request in its epilogue.
+    LDA pal_step
+    BNE service
+    LDA mux_phase
+    BNE service
+    LDA $d012
+    CMP #192
+    BCC service
+    CMP #220
+    BCS service
+    LDA $d01a
+    AND #1
+    BEQ service
+defer
+    INC postponed
+    JMP $c078
+finish
+    DEC rendering
+    LDA postponed
+    BNE service
+    JMP irq_return
+service
+    LDA #0
+    STA postponed
+    JSR $c0aa
+    LDA mux_phase
+    BNE preempt
+    TSX
+    LDA $0104,X
+    AND #4
+    BNE decode
+preempt
+    CLI
+decode
+    JSR $a125
+    SEI
+    JMP $c05c
+.pend
+
+; Five to seven actors, all pairs static. Preserve logical priority,
+; assigning the first 8-count actors adjacent accent/body channels.
+crowded_static .proc
+    JSR mux_static_pairs
+    LDX #0
+    LDY mux_count
+-   DEY
+    LDA mux_order,Y
+    STA mux_waiting,X
+    INX
+    CPY #4
+    BNE -
+    RTS
 .pend

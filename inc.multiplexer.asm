@@ -51,13 +51,18 @@ mux_init .proc
     DEX
     CPX #$ff
     BNE -
-    RTS
+    JMP voice_install
 .pend
 
 ; Load outside the raster IRQ, with the previous actors hidden.
 ; The top 96 unused charset codes hold 12 sprites. Wizard and normal
 ; monsters are mutually exclusive in gameplay, so share 24 more slots.
 mux_load_monsters .proc
+    LDX #127
+-   LDA mono_data,X
+    STA $0d00,X
+    DEX
+    BPL -
     LDX #0
 -   .for page := 0, page < 6, page += 1
         LDA mono_data+$300+page*$100,X
@@ -71,6 +76,7 @@ mux_load_monsters .proc
 .pend
 
 mux_load_wizard .proc
+    JSR load_eyes
     LDA #$80
     STA mux_stage
     LDX #0
@@ -114,16 +120,6 @@ mux_make_masks .proc
 ; Cache both the logical sprite and the mask pointer. Free channels
 ; are popped in ascending order, with players (actors 0/1) first.
 mux_prepare .proc
-    ; While the ROM owns the NMI vector, mask its TPI requests during
-    ; sprite scheduling. SEI alone cannot protect raster IRQs from NMI.
-    LDA is_MV_missing
-    BNE +
-    LDA $0319
-    CMP #$c0
-    BNE +
-    LDA #0
-    STA $df85
-+
     LDA VIC_D015
     STA mux_saved_enable
     STA mux_enable
@@ -178,9 +174,11 @@ snapshot
     JMP unused
     LDY mux_ptr,X
     CPY #$80
-    BCC fallback
+    BCS *+5
+    JMP fallback
     CPY #$d6
-    BCS fallback
+    BCC *+5
+    JMP fallback
     LDA color_table-$80,Y
     STA mux_tint,X
     LDA accent_table-$80,Y
@@ -358,7 +356,7 @@ ordered
 window
     LDA mux_pair_y,Y
     CLC
-    ADC #17
+    ADC #14  ; wake four lines before the transparent tail
     BCS split
     CMP mux_last
     BCS +
@@ -367,13 +365,13 @@ window
     BCS split
     STA mux_event_line,Y
     CLC
-    ADC #5
+    ADC #7   ; first reuse at Y+21
     CMP mux_pair_y,X
     BCC +
     BNE split
 +   LDA mux_event_line,Y
     CLC
-    ADC #6
+    ADC #3   ; consecutive updates can share the IRQ
     STA mux_last
     LDA mux_order,X
     STA mux_event_actor,Y
@@ -393,10 +391,14 @@ advance
     CPX mux_count
     BCC window
     STY mux_event_count
-    ; Mode = 1 + number of split pairs. A fully static plan can use
-    ; the existing allocator, which gives priority to the players.
+    ; Keep adjacent channels for each intact pair, even without
+    ; handoffs. A loose accent could sit behind an overlapping actor.
     CPY #0
+    BNE +
+    LDA mux_free_count
     BEQ reject
+    JMP crowded_static
++
     INC mux_paired
     RTS
 reject
@@ -559,9 +561,13 @@ mux_render_irq .proc
     LDA mux_phase
     CMP #1
     BNE reuse
+    ; A refill can interrupt the update. Keep static bases visible.
+    LDA $0319
+    CMP #$c0
+    BEQ +
     LDA #0
     STA $d015
-    LDX #7
++   LDX #7
 single
     TXA
     ASL A
@@ -637,39 +643,29 @@ commit
     LDA mux_phase
     BNE restore_irq
 resume_voice
-    ; Only after the last sprite event, start a queued word or re-enable
-    ; the two speech interrupts for the word currently playing.
+    ; The firmware owns $df85. Masking DIR while planning sprites
+    ; starves the speech FIFO in 64E. Queue only the start of a word.
     LDA is_MV_missing
     BNE restore_irq
     LDA MV_pending
-    BEQ active
+    BEQ restore_irq
     JSR magic_voice.start_word
-    JMP restore_irq
-active
-    LDA $0319
-    CMP #$c0
-    BNE restore_irq
-    JSR resume_speech_irq
-    NOP
-    NOP
 restore_irq
-    PLA
-    TAY
-    PLA
-    TAX
-    PLA
-    RTI
+    JMP irq_return
 
 ; The 20x18 masks have three empty bottom rows. Enter the IRQ
-; at Y+17, write Y first and update X/pointers after row 18.
+; at Y+14 and wait for the last visible row's fetch at Y+18.
 pairs
     LDA mux_phase
     CMP #1
     BEQ *+5
     JMP replace
+    LDA $0319
+    CMP #$c0
     LDA #0
+    BCS +
     STA $d015
-    STA mux_msb
++   STA mux_msb
     LDY mux_count
     CPY #5
     BCS full
@@ -715,13 +711,18 @@ first
     BPL first
     LDA mux_event_count
     BNE *+5
-    JMP schedule
+    JMP worluk_check
     ; Pair mode does not need the per-actor IRQ lines. Cache the
     ; successive D010 values there while there is ample raster time.
     LDA mux_msb
     STA mux_candidate
+    ; NTSC can reach the first sprite while the four handoffs are
+    ; still being cached. The pairs and D010 are already complete.
     LDA mux_multi
+    STA $d01c
     STA boom_modes
+    LDA mux_enable
+    STA $d015
     LDY #0
 cache
     LDX mux_event_actor,Y
@@ -751,45 +752,41 @@ save
     INY
     CPY mux_event_count
     BCC cache
-    JMP schedule
+    LDA mux_event_line
+    STA $d012
+    LDA #2
+    STA mux_phase
+    JMP restore_irq
 replace
     ; All pairs stay enabled. Only D010 and D01C change among the shared
     ; registers. Y and pointers first, X after the final visible row.
     LDY mux_event_next
+wait_tail
     LDX mux_event_actor,Y
-    LDA offsets,Y
-    TAY
-    LDA mux_y,X
-    STA $d001,Y
-    STA $d003,Y
-    TYA
-    LSR A
-    TAY
-    LDA mux_accent,X
-    STA $07f8,Y
-    LDA mux_maskptr,X
-    STA $07f9,Y
-    LDA mux_tint,X
-    STA $d027,Y
-    LDA mux_color,X
-    STA $d028,Y
-    LDY mux_event_next
-    LDA boom_modes+1,Y
-    STA $d01c
-    LDA mux_actor_line,Y
-    STA $d010
-    LDA offsets,Y
-    TAY
-    LDA mux_x,X
-    STA $d000,Y
-    STA $d002,Y
-    LDY mux_event_next
+    ; Absolute stores leave enough time for back-to-back changes
+    ; across a badline. Y stays the event index through the whole chain.
+    JMP select_pair
+pair_done
     INY
     STY mux_event_next
     CPY mux_event_count
     BCS last_pair
+    LDA $d012
+    CLC
+    ADC #3
+    CMP mux_event_line,Y
+    BCS wait_tail
     LDA mux_event_line,Y
     STA $d012
+    ; A voice NMI between raster IRQs must not postpone the whole
+    ; frame. If the deadline passed without an IRQ, continue in place.
+    CMP $d012
+    BCS on_time
+    LDA $d019
+    AND #1
+    BNE on_time
+    JMP replace
+on_time
     JMP restore_irq
 last_pair
     LDA $d010
@@ -801,7 +798,39 @@ last_pair
     LDA #220
     STA $d012
     JMP resume_voice
-offsets .byte 0,4,8,12
+select_pair
+    .for pair := 0, pair < 4, pair += 1
+        .if pair < 3
+            CPY #pair
+            BNE +
+        .endif
+        ; The upper sprite can finish earlier than a queued IRQ.
+        LDA mux_pair_y+pair
+        CLC
+        ADC #17
+-       CMP $d012
+        BCS -
+        LDA mux_y,X
+        STA $d001+4*pair
+        STA $d003+4*pair
+        LDA mux_accent,X
+        STA $07f8+2*pair
+        LDA mux_maskptr,X
+        STA $07f9+2*pair
+        LDA boom_modes+1+pair
+        STA $d01c
+        LDA mux_tint,X
+        STA $d027+2*pair
+        LDA mux_color,X
+        STA $d028+2*pair
+        LDA mux_actor_line+pair
+        STA $d010
+        LDA mux_x,X
+        STA $d000+4*pair
+        STA $d002+4*pair
+        JMP pair_done
++
+    .endfor
 
 write_single
     LDA mux_single,X
@@ -942,67 +971,54 @@ gameplay
     ; A split sprite can lose foreground priority to another actor.
     ; Keep both single sprites when the visible bounds intersect.
     ; The arcade bitmaps occupy 20x18 pixels inside the 24x21 sprites.
-    ; Bias the low X byte once. With the loop expanded, each
-    ; non-intersecting column costs only 13 cycles on the 6510.
+    ; Only the legacy fallback draws independent accents. Shared
+    ; overlap checks make room for the four timed pair routines.
+    STX mux_candidate
+    LDY #7
+other
     LDA mux_x,X
+    SEC
+    SBC mux_x,Y
     CLC
     ADC #19
-    ; Share one nearby JMP per pair of unrolled checks. The final
-    ; two checks can reach cancel directly. Keep IRQ timing identical
-    ; to the code generated by 64tass with automatic long branches.
-    cancel_target := cancel
-    TAY
-    .for other := 0, other < 8, other += 1
-        TYA
-        SEC
-        SBC mux_x+other
-        CMP #39
-        BCS ++
-        CPX #other
-        BEQ ++
-        LDA mux_y,X
-        SEC
-        SBC mux_y+other
-        CLC
-        ADC #17
-        CMP #35
-        BCS ++
-        LDA mux_saved_enable
-        AND #(1 << other)
-        BEQ ++
-        LDA mux_ptr+other
-        CMP #$d6
-        BEQ ++
-        ; Low bytes alone alias actors on opposite sides of the maze.
-        ; When bit 8 differs, only a wrap across 255 can intersect.
-        LDA mux_original_msb
-        AND power_of_2_tbl,X
-        BEQ +
-        LDA mux_original_msb
-        AND #(1 << other)
-        .if other >= 6
-            cancel_target := cancel
-            BNE cancel_target
-        .elsif (other & 1) == 0
-            BEQ *+5
-            cancel_target := *
-            JMP cancel
-        .else
-            BNE cancel_target
-        .endif
-        LDA mux_x+other
-        CMP #237
-        BCS cancel_target
-        JMP ++
-+
-        LDA mux_original_msb
-        AND #(1 << other)
-        BEQ cancel_target
-        LDA mux_x,X
-        CMP #237
-        BCS cancel_target
-+
-    .endfor
+    CMP #39
+    BCS skip_other
+    CPY mux_candidate
+    BEQ skip_other
+    LDA mux_y,X
+    SEC
+    SBC mux_y,Y
+    CLC
+    ADC #17
+    CMP #35
+    BCS skip_other
+    LDA mux_saved_enable
+    AND power_of_2_tbl,Y
+    BEQ skip_other
+    LDA mux_ptr,Y
+    CMP #$d6
+    BEQ skip_other
+    ; Low bytes alone alias actors on opposite sides of the maze.
+    LDA mux_original_msb
+    AND power_of_2_tbl,X
+    BEQ low_other
+    LDA mux_original_msb
+    AND power_of_2_tbl,Y
+    BNE cancel
+    LDA mux_x,Y
+    CMP #237
+    BCS cancel
+    BCC skip_other
+low_other
+    LDA mux_original_msb
+    AND power_of_2_tbl,Y
+    BEQ cancel
+    LDA mux_x,X
+    CMP #237
+    BCS cancel
+skip_other
+    DEY
+    BPL other
     ; Abort a delayed switch if DMA left too little time to commit.
     LDA mux_phase
     CMP #2
@@ -1057,7 +1073,12 @@ set
     CLC
     RTS
 detail_first
-    LDA mux_maskptr,X
+    LDA mux_title
+    BEQ +
+    CPX #1
+    BNE +
+    JMP worluk_card
++   LDA mux_maskptr,X
     STA $07f8,Y
     LDA mux_color,X
     STA $d027,Y
@@ -1070,3 +1091,6 @@ detail_first
 .pend
 
     .cerror * > $a000, "PRG data outside BASIC RAM"
+
+mux_irq_exit = mux_render_irq.restore_irq
+mux_pair_done = mux_render_irq.pair_done

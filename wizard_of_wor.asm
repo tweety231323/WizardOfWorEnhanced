@@ -727,7 +727,7 @@ next_sfx_idx		.byte ?
 	.byte $9e,$32,$30,$34,$38,$30,0
 basic_end
 	.word 0
-	.fill $1000-*, 0
+    .fill $1000-*, 0
 	.include "inc.scenery.asm"
 	.fill $1d00-*, 0
 	.include "inc.arcade_trial.asm"
@@ -795,13 +795,13 @@ display_high_scores_and_enemies
 	JSR vic_init
 
 	; high score + copyright
-	JSR clear_screen
+	JSR star_clear
 	JSR display_copyright_and_high_scores
 	LDX tmp_0090
 	BNE start_game
 
 	; the tables with the names, pictures and point values of the enemies
-	JSR clear_screen
+	JSR star_clear
 	JSR print_enemies_table
 	LDX tmp_0090
 	BNE start_game
@@ -830,7 +830,7 @@ start_dungeon
 	; GET READY ... GO
 	JSR vic_init
 	JSR mux_load_monsters
-	JSR get_ready_go_screen
+	JSR star_ready
 
 	; DOUBLE SCORE DUNGEON / bonus player
 	JSR clear_screen
@@ -3222,7 +3222,7 @@ mux_original_irq
 	STA VIC_D019
 
 	AND #$01
-	BEQ irq_return ; ignore non-raster interrupts
+	BEQ finish_irq ; ignore non-raster interrupts
 
 	; Save once, including when two game ticks share one PAL frame.
 	LDA tmp_0014_ptr
@@ -3252,8 +3252,9 @@ plan_frame
 	; restore pointer
 	LDA tmp_irq_ptr_save
 	STA tmp_0014_ptr
-	LDA tmp_irq_ptr_save+1
-	STA tmp_0014_ptr+1
+	JMP finish_plan
+finish_irq
+	JMP irq_return
 
 irq_return
 	; restore registers and end irq
@@ -5728,7 +5729,7 @@ _bring_in_worluk
 	JSR draw_playfield.fill_radar_chars
 
 	LDX #$07 ; worluk
-	JSR print_radar_title
+	JSR worluk_title
 
 	PTR_SET gameplay_ptr, worluk_gameplay_loop
 

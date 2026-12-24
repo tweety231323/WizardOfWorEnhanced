@@ -89,42 +89,4 @@ ready
     JMP check_keyboard
 .pend
 
-; NTSC has only 43 lines after the line-220 IRQ. A speech refill
-; starting immediately before it can delay arming line zero until the
-; next frame. Mask refills early after the last sprite handoff.
-resume_speech_irq .proc
-    LDA pal_step
-    BNE enable
-    LDA VIC_D012
-    CMP #170
-    BCS enable      ; avoid arming a raster line already passed
-    PTR_SET $0314, guard
-    LDA #174
-    STA VIC_D012
-enable
-    LDA #$0c
-    STA $df85
-    RTS
-guard
-    LDA #0
-    STA $df85
-    PTR_SET $0314, irq_handler
-    ; A long NMI can carry this guard across the regular IRQ line.
-    ; Consume its pending raster flag directly in that case.
-    LDA VIC_D011
-    BMI late
-    LDA VIC_D012
-    CMP #217
-    BCS late
-    CMP #100
-    BCC late
-    LDA #1
-    STA VIC_D019
-    LDA #220
-    STA VIC_D012
-    JMP irq_return
-late
-    JMP mux_original_irq
-.pend
-
     .cerror * > $a000, "Clock overlaps cartridge ROM"
