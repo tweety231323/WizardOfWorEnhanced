@@ -4,6 +4,13 @@
 
 Get the .prg file from Releases.
 
+#### Enhanced edition
+
+* Sprite Multiplexer was added.
+* Each actor and the explosions now have more colors.
+* The sparkling stars in the background are added.
+* PAL fixed
+
 ### About the code
 
 This is an assembler source code for the C64 version of Wizard of Wor - however, it's _NOT_ the original source code but rather the result of a reverse engineering effort.
@@ -125,10 +132,3 @@ Its loop is also very similar to the normal loop with a few differences.
 * The Game Over screen is shown and the music is played
 * The high scores are updated.
 * Back to the title screen.
-
-#### Enhanced edition
-
-* Sprite Multiplexer was added.
-* Each actor and the explosions now have more colors.
-* The sparkling stars in the background are added.
-* PAL fixed
