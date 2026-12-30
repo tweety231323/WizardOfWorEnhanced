@@ -8,8 +8,9 @@ Get the .prg file from Releases.
 
 * Sprite Multiplexer was added.
 * Each actor and the explosions now have more colors.
-* The sparkling stars in the background are added.
+* The sparkling stars in the background are added. Can be disabled by pressing F7.
 * PAL fixed
+* CPU player added.
 
 ### About the code
 
