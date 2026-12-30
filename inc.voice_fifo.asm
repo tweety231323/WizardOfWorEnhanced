@@ -84,8 +84,8 @@ pal
     ; A PAL frame has time to expand the next block immediately.
     ; Redirect only the pointer-wrap branch, not the four-write cap.
     LDA #expand-(voice_feed_ready.block_end+2)
-    STA voice_feed_ready.block_end+1
-    RTS
+    JMP voice_pal_install
+    .byte $60 ; retain the relative branch offset
 expand
     ; Only expand in the PAL lower border, before the line-zero IRQ.
     ; During initial sprite setup the decoder must stay preemptible.
@@ -104,9 +104,9 @@ voice_after_pairs .proc
     CMP #$c0
     BNE regular
     LDA $d012
-    CMP #190
+    CMP #186
     BCS regular
-    LDA #196
+    LDA #192
     STA $d012
 regular
     JMP mux_render_irq.resume_voice

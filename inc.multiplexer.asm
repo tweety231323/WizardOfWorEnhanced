@@ -645,7 +645,7 @@ commit
 resume_voice
     ; The firmware owns $df85. Masking DIR while planning sprites
     ; starves the speech FIFO in 64E. Queue only the start of a word.
-    LDA is_MV_missing
+    JSR star_after_sprites
     BNE restore_irq
     LDA MV_pending
     BEQ restore_irq

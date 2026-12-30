@@ -1844,7 +1844,7 @@ handle_launch
 	JSR print_2x1_letter
 
 	; check if joystick is pushed up
-	LDA CIA1_JOY_KEY1,X
+	JSR coop_launch
 	AND #$01
 	BEQ start_launch
 	JMP return_01 ; stay waiting in the cage
@@ -2131,7 +2131,7 @@ _no_coll_y
 
 	; check if joystick is pushed into any direction
 	TAX
-	LDA CIA1_JOY_KEY1,X
+	JSR coop_read
 	AND #$0F
 	EOR #$0F
 	BNE _check_if_actor_was_moving ; yes, it is
@@ -2628,7 +2628,8 @@ MV_hook_code
 ; -----------------------------------------
 
 	.fill sprites_rom + 5*54 - *, 0
-	.include "inc.sprites_monsters1.asm"
+	.include "inc.coop.asm"
+	.fill sprites_rom + 17*54 - *, 0
 
 ; -----------------------------------------
 
@@ -2672,7 +2673,8 @@ reset_scores .proc
 ; -----------------------------------------
 
 	.fill sprites_rom + 18*54 - *, 0
-	.include "inc.sprites_misc.asm"
+	.include "inc.coop_input.asm"
+	.fill sprites_rom + 26*54 - *, 0
 
 ; -----------------------------------------
 
@@ -2718,7 +2720,9 @@ flashing_background_colors	.byte $02,$00,$06,$00
 ; -----------------------------------------
 
 	.fill sprites_rom + 27*54 - *, 0
-	.include "inc.sprites_monsters2.asm"
+	.include "inc.coop_sight.asm"
+	.include "inc.title_controls.asm"
+	.fill sprites_rom + 39*54 - *, 0
 	.cerror * - sprites_rom != 39*54, "packed sprite layout mismatch"
 
 ; -----------------------------------------
@@ -3017,7 +3021,7 @@ read_joy_direction .proc
 	;  actor_heading_x: X direction ($ff: left / $00: center / $01: right)
 	;  actor_heading_y: X direction ($ff: up / $00: center / $01: down)
 
-	LDA CIA1_JOY_KEY1,X
+	JSR coop_move
 	LDX #$00
 	LDY #$00
 	; up
@@ -3230,7 +3234,7 @@ mux_original_irq
 	LDA tmp_0014_ptr+1
 	STA tmp_irq_ptr_save+1
 
-	JSR scenery_tick
+	JSR star_tick
 	LDA tick_phase
 	CLC
 	ADC pal_step
@@ -4575,14 +4579,14 @@ display_copyright_and_high_scores .proc
 
 	JSR print_easter_egg
 
-	JSR high_score.print
+	JSR title_controls
 
 	JSR check_if_game_is_started
 	RTS
 
 text_01	.text_line $0E,$01,$09,"(c)1980 midway mfg. co."
 text_02	.text_line $0E,$03,$0C,  "(c)1983 commodore"
-text_03	.text_line $0A,$06,$0E,    "high scores"
+text_03	.text_line $0A,$06,$03,    "high scores"
 text_04	.text_line $0A,$16,$0F,     "get ready"
 
 text_ptr	.lohi_tbl (text_01, text_02, text_03, text_04)
@@ -5323,7 +5327,7 @@ _no_easter_egg
 	STA SID_FltMod_Vol
 _pause
 	; game continues if space, '1', '2', '<-' or Control is pressed (perhaps it's a typo and only space was meant)
-	LDA CIA1_JOY_KEY2
+	JSR star_pause
 	AND #%00011111
 	CMP #%00011111
 	BEQ _pause
@@ -5611,8 +5615,8 @@ check_if_game_is_started .proc
 	; run this check for about 5 seconds
 	; return:
 	;   tmp_0090: number of starting extra lives for player2 (game not started: 0, 1 player game: $ff, 2 player game: STARTING_EXTRA_LIVES)
-	LDA #$05
-	STA irq_timer_sec ; let this check run for 5 seconds
+	JSR coop_reset
+	NOP
 _check
 	; check fire button on port2
 	LDA CIA1_JOY_KEY1
@@ -5626,10 +5630,8 @@ _check
 	AND #$10
 	BEQ _fire_pressed
 
-	; check if timer still runs
-	LDA irq_timer_sec
-	BNE _check
-	LDX #$00
+	JMP coop_keys
+	.fill 3,$ea
 _fire_pressed
 	STX tmp_0090
 	RTS
@@ -6468,7 +6470,7 @@ _print_score
 
 	RTS
 
-screen_pos .lohi_tbl ($0578,$05C8,$0618,$0668,$06B8)
+screen_pos .lohi_tbl ($056D,$05BD,$060D,$065D,$06AD)
 
 .pend
 
@@ -6914,3 +6916,4 @@ sid_jingle_player = jingles.play
 	.cerror * > $d000, "Standalone code overlaps I/O area"
 
     .include "inc.voice_fifo.asm"
+    .include "inc.star_key.asm"

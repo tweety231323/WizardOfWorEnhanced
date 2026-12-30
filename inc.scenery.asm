@@ -166,8 +166,9 @@ original
     JMP check_hitbox_of_current_actor.resume_collision
 .pend
 
-; Refresh half the cells per video frame, including Worluk and Wizard.
-; Do not advance twice when the PAL clock requests a second game tick.
+; Refresh the original eight glyphs per video frame, using the
+; pre-tick counter even when PAL is about to execute a second tick.
+star_row .sfunction i, $0c80+i*8+((i*3+(i/8)*5)&7)
 scenery_tick .proc
     LDX random_number
     TXA
@@ -176,14 +177,14 @@ scenery_tick .proc
     .for i := 0, i < 8, i += 1
         LDA star_light+(i*13),X
         AND #($80 >> ((i*5+2)&7))
-        STA $0c80+i*8+((i*3)&7)
+        STA star_row(i)
     .endfor
     JMP game_tick
 odd
     .for i := 8, i < 16, i += 1
         LDA star_light+(i*13),X
         AND #($80 >> ((i*5+2)&7))
-        STA $0c80+i*8+((i*3+5)&7)
+        STA star_row(i)
     .endfor
     JMP game_tick
 .pend
@@ -570,7 +571,7 @@ refill
     BNE service
     LDA $d012
     ; Allow for an earlier NTSC game IRQ after the final handoff.
-    CMP #188
+    CMP #184
     BCC service
     CMP #220
     BCS service
